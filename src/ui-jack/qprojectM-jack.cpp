@@ -26,6 +26,9 @@
 #include <jack/jack.h>
 
 #include <QApplication>
+#include <QSurfaceFormat>
+#include <QGuiApplication>
+#include <QtDebug>
 
 #include <cstdlib>
 #include <string>
@@ -197,8 +200,26 @@ int main (int argc, char **argv) {
 	jack_status_t status;
 	int i;
 
+	// Prefer native Wayland if available, with X11 fallback
+	if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
+		qputenv("QT_QPA_PLATFORM", "wayland;xcb");
+	}
+
+	// Set default OpenGL surface format before creating QApplication
+	QSurfaceFormat format;
+	format.setRenderableType(QSurfaceFormat::OpenGL); // Force desktop GL on Wayland/EGL
+	format.setVersion(3, 3);
+	format.setProfile(QSurfaceFormat::CoreProfile);
+	format.setDepthBufferSize(24);
+	format.setStencilBufferSize(8);
+	format.setSwapBehavior(QSurfaceFormat::DoubleBuffer);
+	format.setSwapInterval(1); // Enable vsync
+	QSurfaceFormat::setDefaultFormat(format);
+
 	// Start a new application
 	ProjectMApplication app(argc, argv);
+	app.setDesktopFileName("projectM-jack");
+	qInfo() << "Running on Qt platform plugin:" << QGuiApplication::platformName();
 
 	auto config_file = read_config();
 
