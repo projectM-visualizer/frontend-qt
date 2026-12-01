@@ -1107,16 +1107,49 @@ void QProjectM_MainWindow::about()
 
 void QProjectM_MainWindow::hotkeyReference()
 {
-	QMessageBox::information ( this, tr( "Hotkey Reference"),
-				   tr ( "<dl><dt><b>CTRL-L</b></dt> <dd>Locks / unlocks the active preset</dd><dt><b>CTRL-N</b></dt> <dd>Moves to next preset in the playlist </dd><dt><dt><b>CTRL-P</b></dt> <dd>Moves to previous preset in the playlist </dd><dt><b>CTRL-R</b></dt> <dd>Randomly selects a preset from the playlist </dd><dt><b>CTRL-M</b></dt><dd>Show / hide the menu display</dd><dt><b>CTRL-E</b></dt> <dd> Opens the preset editor with the active preset</dd><dt><b>CTRL-F</b></dt> <dd> Enables / disables full screen mode</dd><dt><b>CTRL-Y</b></dt><dd>Enables / disables shuffle mode </dd><dt><b>CTRL-S</b></dt> <dd>Saves and applies changes to the active preset (only when editing) </dd><dt><b>CTRL-B</b></dt><dd>Shows / hides menu and status bar</dd></dl>" ));
+	if (!m_hotkeyReferenceDialog) {
+		m_hotkeyReferenceDialog = new QDialog(this);
+		m_hotkeyReferenceDialog->setWindowTitle(tr("Hotkey Reference"));
+		m_hotkeyReferenceDialog->setModal(false);
+
+		auto* layout = new QVBoxLayout(m_hotkeyReferenceDialog);
+
+		auto* textBrowser = new QTextBrowser(m_hotkeyReferenceDialog);
+		textBrowser->setOpenExternalLinks(true);
+		textBrowser->setHtml(tr(
+			"<dl>"
+			"<dt><b>CTRL-L</b></dt> <dd>Locks / unlocks the active preset</dd>"
+			"<dt><b>CTRL-N</b></dt> <dd>Moves to next preset in the playlist </dd>"
+			"<dt><b>CTRL-P</b></dt> <dd>Moves to previous preset in the playlist </dd>"
+			"<dt><b>CTRL-R</b></dt> <dd>Randomly selects a preset from the playlist </dd>"
+			"<dt><b>CTRL-M</b></dt> <dd>Show / hide the menu display</dd>"
+			"<dt><b>CTRL-E</b></dt> <dd>Opens the preset editor with the active preset</dd>"
+			"<dt><b>CTRL-F</b></dt> <dd>Enables / disables full screen mode</dd>"
+			"<dt><b>CTRL-Y</b></dt> <dd>Enables / disables shuffle mode </dd>"
+			"<dt><b>CTRL-S</b></dt> <dd>Saves and applies changes to the active preset (only when editing) </dd>"
+			"<dt><b>CTRL-B</b></dt> <dd>Shows / hides menu and status bar</dd>"
+			"</dl>"
+		));
+		layout->addWidget(textBrowser);
+
+		auto* closeButton = new QPushButton(tr("Close"), m_hotkeyReferenceDialog);
+		connect(closeButton, &QPushButton::clicked, m_hotkeyReferenceDialog, &QDialog::close);
+		layout->addWidget(closeButton, 0, Qt::AlignRight);
+
+		m_hotkeyReferenceDialog->resize(450, 420);
+	}
+
+	m_hotkeyReferenceDialog->show();
+	m_hotkeyReferenceDialog->raise();
+	m_hotkeyReferenceDialog->activateWindow();
 }
 
 void QProjectM_MainWindow::openSettingsDialog() {
-
-	if (configDialog->exec()) {
-
+	if (configDialog) {
+		configDialog->show();
+		configDialog->raise();
+		configDialog->activateWindow();
 	}
-
 }
 
 void QProjectM_MainWindow::aboutQt() {
