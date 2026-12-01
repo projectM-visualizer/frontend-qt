@@ -150,6 +150,10 @@ int main ( int argc, char*argv[] )
         	mainWindow->unregisterSettingsAction(&pulseAction);
 
 	pulseThread->cleanup();
+	if (!pulseThread->wait(2000)) {
+		pulseThread->terminate();
+		pulseThread->wait(1000);
+	}
 
 	delete(pulseThread);
 	return ret;
