@@ -761,6 +761,7 @@ bool QProjectM_MainWindow::warnIfPlaylistModified() {
 				savePlaylistButtonClick();
 				return true;
 			case QMessageBox::Discard:
+				ui->presetPlayListDockWidget->setWindowModified(false);
 				return true;
 			case QMessageBox::Cancel:
 				return false;
@@ -773,10 +774,18 @@ bool QProjectM_MainWindow::warnIfPlaylistModified() {
 
 void QProjectM_MainWindow::closeEvent ( QCloseEvent *event )
 {
-
-	if (!warnIfPlaylistModified())
+	if (!warnIfPlaylistModified()) {
 		event->ignore();
+		return;
+	}
+
+	if (m_timer) {
+		m_timer->stop();
+	}
+
 	writeSettings();
+	event->accept();
+	qApp->quit();
 }
 
 void QProjectM_MainWindow::insertPresetsDialog() {

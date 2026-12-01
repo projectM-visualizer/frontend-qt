@@ -74,8 +74,10 @@ private:
         pw_registry *registry;
         struct spa_hook registry_listener;
         struct spa_hook stream_listener;
+        struct spa_source *quit_event;
     };
 
+    static void on_quit_event(void *data, uint64_t count);
     static void on_process(void *userdata);
     static void on_state_changed(void *data, enum pw_stream_state old_state,
                                   enum pw_stream_state state, const char *error);
