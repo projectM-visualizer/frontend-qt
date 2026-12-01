@@ -180,7 +180,10 @@ void QProjectM_MainWindow::readConfig(const QString& configFile ) {
 		ui->shuffleEnabledCheckBox->setCheckState(shuffleEnabled ? Qt::Checked : Qt::Unchecked);
 	}
 
-    this->resize(static_cast<int>(windowWidth), static_cast<int>(windowHeight));
+	const qreal dpr = devicePixelRatio();
+	int logicalW = (dpr > 0.0) ? std::max(1, qRound(static_cast<qreal>(windowWidth) / dpr)) : static_cast<int>(windowWidth);
+	int logicalH = (dpr > 0.0) ? std::max(1, qRound(static_cast<qreal>(windowHeight) / dpr)) : static_cast<int>(windowHeight);
+	this->resize(logicalW, logicalH);
 }
 
 QProjectM_MainWindow::~QProjectM_MainWindow()
