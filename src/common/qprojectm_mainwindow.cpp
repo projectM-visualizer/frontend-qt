@@ -1128,6 +1128,7 @@ void QProjectM_MainWindow::hotkeyReference()
 			"<dt><b>CTRL-Y</b></dt> <dd>Enables / disables shuffle mode </dd>"
 			"<dt><b>CTRL-S</b></dt> <dd>Saves and applies changes to the active preset (only when editing) </dd>"
 			"<dt><b>CTRL-B</b></dt> <dd>Shows / hides menu and status bar</dd>"
+			"<dt><b>CTRL-H</b></dt> <dd>Shows / hides the preset playlist dock</dd>"
 			"</dl>"
 		));
 		layout->addWidget(textBrowser);
