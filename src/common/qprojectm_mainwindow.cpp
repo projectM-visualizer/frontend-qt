@@ -1130,7 +1130,10 @@ void QProjectM_MainWindow::hotkeyReference()
 			"<dt><b>CTRL-B</b></dt> <dd>Shows / hides menu and status bar</dd>"
 			"<dt><b>CTRL-H</b></dt> <dd>Shows / hides the preset playlist dock</dd>"
 			"<dt><b>CTRL-I</b></dt> <dd>Toggles the preset title on-screen overlay</dd>"
+			"<dt><b>F4</b></dt> <dd>Opens projectM settings dialog</dd>"
+			"<dt><b>Delete</b></dt> <dd>Removes selected preset(s) from playlist</dd>"
 			"</dl>"
+			"<p><i>Note: When the visualizer has focus, navigation and toggle keys (N, P, R, L, Y, F, B, M, H, I) also work directly without holding CTRL. Double-click toggles fullscreen, right-click toggles menu bar.</i></p>"
 		));
 		layout->addWidget(textBrowser);
 
