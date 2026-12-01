@@ -167,6 +167,7 @@ void setShuffleEnabled(int state);
 	void copyPlaylist();
 	
 	QPresetEditorDialog * m_QPresetEditorDialog;
+	QDialog * m_hotkeyReferenceDialog{nullptr};
 	QHeaderView * hHeader;
 	QHeaderView * vHeader;
       	QString m_currentPlaylistUrl;
