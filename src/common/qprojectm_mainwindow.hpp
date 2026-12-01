@@ -150,6 +150,9 @@ void setShuffleEnabled(int state);
       void refreshHeaders(QResizeEvent * event = 0);
       void removePlaylistItems(const QModelIndexList & items);
       void dragAndDropPlaylistItems(const QModelIndexList &, const QModelIndex &);
+      void setMenuBarVisible(bool visible);
+      void setStatusBarVisible(bool visible);
+      void setPlaylistDockVisible(bool visible);
 
 	
       private:
