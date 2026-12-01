@@ -365,17 +365,22 @@ class QProjectMWidget : public QOpenGLWidget
 		        drawOverlay = m_overlayOpacity > 0.0;
 		    }
 
+		    // Always use consistent QPainter lifecycle with beginNativePainting/
+		    // endNativePainting across all frames. Switching between QPainter-backed
+		    // frames and raw OpenGL frames leaves dirty paint engine state in
+		    // QOpenGLWidget, which causes rendering to stop once the overlay fades out.
+		    QPainter painter(this);
+		    painter.beginNativePainting();
+
+		    glDisable(GL_SCISSOR_TEST);
+		    glDisable(GL_CULL_FACE);
+
+		    GLuint fbo = defaultFramebufferObject();
+		    projectm_opengl_render_frame_fbo(m_projectM->instance(), fbo);
+
+		    painter.endNativePainting();
+
 		    if (drawOverlay) {
-		        // Use QPainter to bracket native GL so state is properly
-		        // saved/restored for 2D drawing after projectM renders.
-		        QPainter painter(this);
-		        painter.beginNativePainting();
-
-		        GLuint fbo = defaultFramebufferObject();
-		        projectm_opengl_render_frame_fbo(m_projectM->instance(), fbo);
-
-		        painter.endNativePainting();
-
 		        // QPainter 2D overlay on top of the GL content
 		        painter.setRenderHint(QPainter::Antialiasing);
 		        QFont font("Sans", 14);
@@ -394,12 +399,9 @@ class QProjectMWidget : public QOpenGLWidget
 		        painter.setOpacity(m_overlayOpacity);
 		        painter.setPen(Qt::white);
 		        painter.drawText(bg, Qt::AlignCenter, m_overlayText);
-		        painter.end();
-		    } else {
-		        // No overlay needed - just render
-		        GLuint fbo = defaultFramebufferObject();
-		        projectm_opengl_render_frame_fbo(m_projectM->instance(), fbo);
 		    }
+
+		    painter.end();
 		}
 
 	private:
