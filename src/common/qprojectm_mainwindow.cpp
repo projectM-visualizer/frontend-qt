@@ -290,7 +290,7 @@ void QProjectM_MainWindow::selectPlaylistItem ( int rowIndex)
 	if (playlistModel && playlistModel->playlistHandle()) {
 		auto* playlist = playlistModel->playlistHandle();
 		qprojectMWidget()->queueGLOperation([playlist, rowIndex]() {
-			projectm_playlist_set_position(playlist, static_cast<uint32_t>(rowIndex), true);
+			projectm_playlist_set_position(playlist, static_cast<uint32_t>(rowIndex), false);
 		});
 	}
 	*activePresetIndex = rowIndex;
@@ -329,6 +329,15 @@ void QProjectM_MainWindow::postProjectM_Initialize()
 		updatePlaylistUrl(url);
 
 		refreshPlaylist();
+
+		if (playlistModel && playlistModel->playlistHandle()) {
+			auto* playlist = playlistModel->playlistHandle();
+			if (projectm_playlist_size(playlist) > 0) {
+				m_QProjectMWidget->queueGLOperation([playlist]() {
+					projectm_playlist_set_position(playlist, 0, true);
+				});
+			}
+		}
 
 	if (!configDialog) {
 		configDialog = new QProjectMConfigDialog(m_QProjectMWidget->configFile(), m_QProjectMWidget, this);
@@ -652,7 +661,7 @@ void QProjectM_MainWindow::keyReleaseEvent ( QKeyEvent * e )
 				if (size > 0) {
 					uint32_t randomIndex = QRandomGenerator::global()->bounded(size);
 					qprojectMWidget()->queueGLOperation([playlist, randomIndex]() {
-						projectm_playlist_set_position(playlist, randomIndex, true);
+						projectm_playlist_set_position(playlist, randomIndex, false);
 					});
 				}
 			}
@@ -669,7 +678,7 @@ void QProjectM_MainWindow::keyReleaseEvent ( QKeyEvent * e )
 			if (playlistModel && playlistModel->playlistHandle()) {
 				auto* playlist = playlistModel->playlistHandle();
 				qprojectMWidget()->queueGLOperation([playlist]() {
-					projectm_playlist_play_next(playlist, true);
+					projectm_playlist_play_next(playlist, false);
 				});
 			}
 			return;
@@ -685,7 +694,7 @@ void QProjectM_MainWindow::keyReleaseEvent ( QKeyEvent * e )
 			if (playlistModel && playlistModel->playlistHandle()) {
 				auto* playlist = playlistModel->playlistHandle();
 				qprojectMWidget()->queueGLOperation([playlist]() {
-					projectm_playlist_play_previous(playlist, true);
+					projectm_playlist_play_previous(playlist, false);
 				});
 			}
 			return;
@@ -1340,10 +1349,13 @@ void QProjectM_MainWindow::updateFilteredPlaylist ( const QString & text )
 			playlistModel->appendRow ( data.url );
 
 			if (activePresetId.hasValue() && data.id == activePresetId.value()) {
-				// projectM 4.x: Use playlist API to set position
+				// projectM 4.x: Use playlist API to set position (deferred to paintGL)
 				if (playlistModel->playlistHandle()) {
-					projectm_playlist_set_position(playlistModel->playlistHandle(),
-						playlistModel->rowCount()-1, false);
+					auto* pl = playlistModel->playlistHandle();
+					uint32_t targetPos = playlistModel->rowCount() - 1;
+					qprojectMWidget()->queueGLOperation([pl, targetPos]() {
+						projectm_playlist_set_position(pl, targetPos, false);
+					});
 				}
 				presetExistsWithinFilter = true;
 			}
@@ -1364,10 +1376,13 @@ void QProjectM_MainWindow::updateFilteredPlaylist ( const QString & text )
 				// projectM 4.x: appendRow now takes only URL
 				playlistModel->appendRow ( data.url );
 				if (activePresetId.hasValue() && data.id == activePresetId.value()) {
-					// projectM 4.x: Use playlist API to set position
+					// projectM 4.x: Use playlist API to set position (deferred to paintGL)
 					if (playlistModel->playlistHandle()) {
-						projectm_playlist_set_position(playlistModel->playlistHandle(),
-							playlistModel->rowCount()-1, false);
+						auto* pl = playlistModel->playlistHandle();
+						uint32_t targetPos = playlistModel->rowCount() - 1;
+						qprojectMWidget()->queueGLOperation([pl, targetPos]() {
+							projectm_playlist_set_position(pl, targetPos, false);
+						});
 					}
 					presetExistsWithinFilter = true;
 				}
