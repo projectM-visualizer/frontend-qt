@@ -29,13 +29,17 @@ target_link_libraries(projectM-Qt-PulseAudio
         ${CMAKE_DL_LIBS}
         )
 
+set_target_properties(projectM-Qt-PulseAudio PROPERTIES
+        OUTPUT_NAME projectM-pulseaudio
+        )
+
 install(TARGETS projectM-Qt-PulseAudio
         RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
         COMPONENT Applications
         )
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    install(FILES "${CMAKE_SOURCE_DIR}/src/projectM-qt/images/icons/prjm16-transparent.svg"
+    install(FILES "${CMAKE_SOURCE_DIR}/src/common/images/icons/prjm16-transparent.svg"
             DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/icons/hicolor/scalable/apps"
             COMPONENT Applications
             RENAME projectM.svg
