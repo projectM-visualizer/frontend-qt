@@ -36,6 +36,8 @@
 #include <QSettings>
 #include <QPainter>
 #include <QFontMetrics>
+#include <QWindow>
+#include <QScreen>
 #include <vector>
 #include <queue>
 #include <cstring>
@@ -87,13 +89,29 @@ class QProjectMWidget : public QOpenGLWidget
 		void resizeGL ( int w, int h ) override
 		{
 			// Scale logical pixels to physical pixels for HiDPI/Wayland
-			int pw = static_cast<int>(w * devicePixelRatio());
-			int ph = static_cast<int>(h * devicePixelRatio());
+			const qreal dpr = devicePixelRatio();
+			int pw = std::max(1, qRound(w * dpr));
+			int ph = std::max(1, qRound(h * dpr));
 			setup_opengl ( pw, ph );
 			// Queue resize for next paintGL to avoid race conditions
 			m_pendingWidth = pw;
 			m_pendingHeight = ph;
 			m_resizePending = true;
+		}
+
+		bool event(QEvent* e) override
+		{
+			if (e->type() == QEvent::DevicePixelRatioChange ||
+			    e->type() == QEvent::ScreenChangeInternal) {
+				const qreal dpr = devicePixelRatio();
+				int pw = std::max(1, qRound(width() * dpr));
+				int ph = std::max(1, qRound(height() * dpr));
+				m_pendingWidth = pw;
+				m_pendingHeight = ph;
+				m_resizePending = true;
+				update();
+			}
+			return QOpenGLWidget::event(e);
 		}
 
 		inline const QString& configFile()
@@ -229,6 +247,17 @@ class QProjectMWidget : public QOpenGLWidget
 		void presetLockChanged ( bool isLocked );
 
 	private slots:
+		void handleScreenChanged(QScreen* /*screen*/)
+		{
+			const qreal dpr = devicePixelRatio();
+			int pw = std::max(1, qRound(width() * dpr));
+			int ph = std::max(1, qRound(height() * dpr));
+			m_pendingWidth = pw;
+			m_pendingHeight = ph;
+			m_resizePending = true;
+			update();
+		}
+
 		void hideMouse()
 		{
 			if ( this->underMouse() && this->hasFocus() )
@@ -267,6 +296,8 @@ class QProjectMWidget : public QOpenGLWidget
 		int m_pendingWidth = 0;
 		int m_pendingHeight = 0;
 		bool m_resizePending = false;
+		int m_currentPhysicalWidth = 0;
+		int m_currentPhysicalHeight = 0;
 
 		// Queue of operations that need the GL context current
 		std::queue<std::function<void()>> m_pendingGLOps;
@@ -279,6 +310,15 @@ class QProjectMWidget : public QOpenGLWidget
 		bool m_overlayEnabled = true;
 	protected:
 
+		void showEvent(QShowEvent* event) override
+		{
+			QOpenGLWidget::showEvent(event);
+			if (window() && window()->windowHandle()) {
+				connect(window()->windowHandle(), &QWindow::screenChanged,
+				        this, &QProjectMWidget::handleScreenChanged,
+				        Qt::UniqueConnection);
+			}
+		}
 
 		void keyReleaseEvent ( QKeyEvent * e )
 		{
@@ -291,8 +331,11 @@ class QProjectMWidget : public QOpenGLWidget
 		        if (m_projectM == 0) {
 			    this->m_projectM = new QProjectM ( m_config_file );
 			    // Set initial window size (physical pixels) before first render
-			    int pw = static_cast<int>(width() * devicePixelRatio());
-			    int ph = static_cast<int>(height() * devicePixelRatio());
+			    const qreal dpr = devicePixelRatio();
+			    int pw = std::max(1, qRound(width() * dpr));
+			    int ph = std::max(1, qRound(height() * dpr));
+			    m_currentPhysicalWidth = pw;
+			    m_currentPhysicalHeight = ph;
 			    projectm_set_window_size(m_projectM->instance(),
 			                             static_cast<size_t>(pw),
 			                             static_cast<size_t>(ph));
@@ -309,11 +352,18 @@ class QProjectMWidget : public QOpenGLWidget
 		    // Lock projectM mutex to protect all API calls
 		    QMutexLocker projectMLock(&m_projectMMutex);
 
-		    // Process any pending resize first (deferred from resizeGL)
-		    if (m_resizePending) {
+		    // Check current physical dimensions dynamically on every frame to catch
+		    // screen moves and fractional scaling updates under Wayland/HiDPI
+		    const qreal dpr = devicePixelRatio();
+		    const int physicalW = std::max(1, qRound(width() * dpr));
+		    const int physicalH = std::max(1, qRound(height() * dpr));
+
+		    if (m_resizePending || physicalW != m_currentPhysicalWidth || physicalH != m_currentPhysicalHeight) {
+		        m_currentPhysicalWidth = physicalW;
+		        m_currentPhysicalHeight = physicalH;
 		        projectm_set_window_size(m_projectM->instance(),
-		                                 static_cast<size_t>(m_pendingWidth),
-		                                 static_cast<size_t>(m_pendingHeight));
+		                                 static_cast<size_t>(physicalW),
+		                                 static_cast<size_t>(physicalH));
 		        m_resizePending = false;
 		    }
 
@@ -365,17 +415,22 @@ class QProjectMWidget : public QOpenGLWidget
 		        drawOverlay = m_overlayOpacity > 0.0;
 		    }
 
+		    // Always use consistent QPainter lifecycle with beginNativePainting/
+		    // endNativePainting across all frames. Switching between QPainter-backed
+		    // frames and raw OpenGL frames leaves dirty paint engine state in
+		    // QOpenGLWidget, which causes rendering to stop once the overlay fades out.
+		    QPainter painter(this);
+		    painter.beginNativePainting();
+
+		    glDisable(GL_SCISSOR_TEST);
+		    glDisable(GL_CULL_FACE);
+
+		    GLuint fbo = defaultFramebufferObject();
+		    projectm_opengl_render_frame_fbo(m_projectM->instance(), fbo);
+
+		    painter.endNativePainting();
+
 		    if (drawOverlay) {
-		        // Use QPainter to bracket native GL so state is properly
-		        // saved/restored for 2D drawing after projectM renders.
-		        QPainter painter(this);
-		        painter.beginNativePainting();
-
-		        GLuint fbo = defaultFramebufferObject();
-		        projectm_opengl_render_frame_fbo(m_projectM->instance(), fbo);
-
-		        painter.endNativePainting();
-
 		        // QPainter 2D overlay on top of the GL content
 		        painter.setRenderHint(QPainter::Antialiasing);
 		        QFont font("Sans", 14);
@@ -394,12 +449,9 @@ class QProjectMWidget : public QOpenGLWidget
 		        painter.setOpacity(m_overlayOpacity);
 		        painter.setPen(Qt::white);
 		        painter.drawText(bg, Qt::AlignCenter, m_overlayText);
-		        painter.end();
-		    } else {
-		        // No overlay needed - just render
-		        GLuint fbo = defaultFramebufferObject();
-		        projectm_opengl_render_frame_fbo(m_projectM->instance(), fbo);
 		    }
+
+		    painter.end();
 		}
 
 	private:

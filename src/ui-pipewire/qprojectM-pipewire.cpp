@@ -57,6 +57,11 @@ public:
 
 int main(int argc, char*argv[])
 {
+    // Prefer native Wayland if available, with X11 fallback
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
+        qputenv("QT_QPA_PLATFORM", "wayland;xcb");
+    }
+
     // projectM 4.x: Set default OpenGL surface format before creating QApplication
     QSurfaceFormat format;
     format.setRenderableType(QSurfaceFormat::OpenGL); // Force desktop GL (not GLES) on Wayland/EGL
@@ -69,6 +74,8 @@ int main(int argc, char*argv[])
     QSurfaceFormat::setDefaultFormat(format);
 
     ProjectMApplication app(argc, argv);
+    app.setDesktopFileName("projectM-pipewire");
+    qInfo() << "Running on Qt platform plugin:" << QGuiApplication::platformName();
 
     QString config_file;
     config_file = read_config();

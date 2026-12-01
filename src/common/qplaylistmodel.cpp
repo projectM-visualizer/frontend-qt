@@ -255,9 +255,6 @@ bool QPlaylistModel::loadPresetsFromDirectory(const QString & path)
     endResetModel();
 
     uint32_t size = projectm_playlist_size(m_playlist);
-    if (size > 0) {
-        projectm_playlist_set_position(m_playlist, 0, true);
-    }
 
     return size > 0;
 }

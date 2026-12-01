@@ -180,7 +180,10 @@ void QProjectM_MainWindow::readConfig(const QString& configFile ) {
 		ui->shuffleEnabledCheckBox->setCheckState(shuffleEnabled ? Qt::Checked : Qt::Unchecked);
 	}
 
-    this->resize(static_cast<int>(windowWidth), static_cast<int>(windowHeight));
+	const qreal dpr = devicePixelRatio();
+	int logicalW = (dpr > 0.0) ? std::max(1, qRound(static_cast<qreal>(windowWidth) / dpr)) : static_cast<int>(windowWidth);
+	int logicalH = (dpr > 0.0) ? std::max(1, qRound(static_cast<qreal>(windowHeight) / dpr)) : static_cast<int>(windowHeight);
+	this->resize(logicalW, logicalH);
 }
 
 QProjectM_MainWindow::~QProjectM_MainWindow()
@@ -287,7 +290,7 @@ void QProjectM_MainWindow::selectPlaylistItem ( int rowIndex)
 	if (playlistModel && playlistModel->playlistHandle()) {
 		auto* playlist = playlistModel->playlistHandle();
 		qprojectMWidget()->queueGLOperation([playlist, rowIndex]() {
-			projectm_playlist_set_position(playlist, static_cast<uint32_t>(rowIndex), true);
+			projectm_playlist_set_position(playlist, static_cast<uint32_t>(rowIndex), false);
 		});
 	}
 	*activePresetIndex = rowIndex;
@@ -326,6 +329,15 @@ void QProjectM_MainWindow::postProjectM_Initialize()
 		updatePlaylistUrl(url);
 
 		refreshPlaylist();
+
+		if (playlistModel && playlistModel->playlistHandle()) {
+			auto* playlist = playlistModel->playlistHandle();
+			if (projectm_playlist_size(playlist) > 0) {
+				m_QProjectMWidget->queueGLOperation([playlist]() {
+					projectm_playlist_set_position(playlist, 0, true);
+				});
+			}
+		}
 
 	if (!configDialog) {
 		configDialog = new QProjectMConfigDialog(m_QProjectMWidget->configFile(), m_QProjectMWidget, this);
@@ -649,7 +661,7 @@ void QProjectM_MainWindow::keyReleaseEvent ( QKeyEvent * e )
 				if (size > 0) {
 					uint32_t randomIndex = QRandomGenerator::global()->bounded(size);
 					qprojectMWidget()->queueGLOperation([playlist, randomIndex]() {
-						projectm_playlist_set_position(playlist, randomIndex, true);
+						projectm_playlist_set_position(playlist, randomIndex, false);
 					});
 				}
 			}
@@ -666,7 +678,7 @@ void QProjectM_MainWindow::keyReleaseEvent ( QKeyEvent * e )
 			if (playlistModel && playlistModel->playlistHandle()) {
 				auto* playlist = playlistModel->playlistHandle();
 				qprojectMWidget()->queueGLOperation([playlist]() {
-					projectm_playlist_play_next(playlist, true);
+					projectm_playlist_play_next(playlist, false);
 				});
 			}
 			return;
@@ -682,7 +694,7 @@ void QProjectM_MainWindow::keyReleaseEvent ( QKeyEvent * e )
 			if (playlistModel && playlistModel->playlistHandle()) {
 				auto* playlist = playlistModel->playlistHandle();
 				qprojectMWidget()->queueGLOperation([playlist]() {
-					projectm_playlist_play_previous(playlist, true);
+					projectm_playlist_play_previous(playlist, false);
 				});
 			}
 			return;
@@ -749,6 +761,7 @@ bool QProjectM_MainWindow::warnIfPlaylistModified() {
 				savePlaylistButtonClick();
 				return true;
 			case QMessageBox::Discard:
+				ui->presetPlayListDockWidget->setWindowModified(false);
 				return true;
 			case QMessageBox::Cancel:
 				return false;
@@ -761,10 +774,18 @@ bool QProjectM_MainWindow::warnIfPlaylistModified() {
 
 void QProjectM_MainWindow::closeEvent ( QCloseEvent *event )
 {
-
-	if (!warnIfPlaylistModified())
+	if (!warnIfPlaylistModified()) {
 		event->ignore();
+		return;
+	}
+
+	if (m_timer) {
+		m_timer->stop();
+	}
+
 	writeSettings();
+	event->accept();
+	qApp->quit();
 }
 
 void QProjectM_MainWindow::insertPresetsDialog() {
@@ -1337,10 +1358,13 @@ void QProjectM_MainWindow::updateFilteredPlaylist ( const QString & text )
 			playlistModel->appendRow ( data.url );
 
 			if (activePresetId.hasValue() && data.id == activePresetId.value()) {
-				// projectM 4.x: Use playlist API to set position
+				// projectM 4.x: Use playlist API to set position (deferred to paintGL)
 				if (playlistModel->playlistHandle()) {
-					projectm_playlist_set_position(playlistModel->playlistHandle(),
-						playlistModel->rowCount()-1, false);
+					auto* pl = playlistModel->playlistHandle();
+					uint32_t targetPos = playlistModel->rowCount() - 1;
+					qprojectMWidget()->queueGLOperation([pl, targetPos]() {
+						projectm_playlist_set_position(pl, targetPos, false);
+					});
 				}
 				presetExistsWithinFilter = true;
 			}
@@ -1361,10 +1385,13 @@ void QProjectM_MainWindow::updateFilteredPlaylist ( const QString & text )
 				// projectM 4.x: appendRow now takes only URL
 				playlistModel->appendRow ( data.url );
 				if (activePresetId.hasValue() && data.id == activePresetId.value()) {
-					// projectM 4.x: Use playlist API to set position
+					// projectM 4.x: Use playlist API to set position (deferred to paintGL)
 					if (playlistModel->playlistHandle()) {
-						projectm_playlist_set_position(playlistModel->playlistHandle(),
-							playlistModel->rowCount()-1, false);
+						auto* pl = playlistModel->playlistHandle();
+						uint32_t targetPos = playlistModel->rowCount() - 1;
+						qprojectMWidget()->queueGLOperation([pl, targetPos]() {
+							projectm_playlist_set_position(pl, targetPos, false);
+						});
 					}
 					presetExistsWithinFilter = true;
 				}

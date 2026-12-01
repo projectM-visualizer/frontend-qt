@@ -49,6 +49,9 @@
 #include <projectM-4/projectM.h>
 
 #include <QApplication>
+#include <QSurfaceFormat>
+#include <QGuiApplication>
+#include <QtDebug>
 #include <QAction>
 #include <QTimer>
 
@@ -93,7 +96,25 @@ int main ( int argc, char*argv[] )
 {
 //	if (!TestRunner::run()) exit(1);
 
+	// Prefer native Wayland if available, with X11 fallback
+	if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {
+		qputenv("QT_QPA_PLATFORM", "wayland;xcb");
+	}
+
+	// Set default OpenGL surface format before creating QApplication
+	QSurfaceFormat format;
+	format.setRenderableType(QSurfaceFormat::OpenGL); // Force desktop GL on Wayland/EGL
+	format.setVersion(3, 3);
+	format.setProfile(QSurfaceFormat::CoreProfile);
+	format.setDepthBufferSize(24);
+	format.setStencilBufferSize(8);
+	format.setSwapBehavior(QSurfaceFormat::DoubleBuffer);
+	format.setSwapInterval(1); // Enable vsync
+	QSurfaceFormat::setDefaultFormat(format);
+
 	ProjectMApplication app ( argc, argv );
+	app.setDesktopFileName("projectM-pulseaudio");
+	qInfo() << "Running on Qt platform plugin:" << QGuiApplication::platformName();
 
 	QString config_file;
 	config_file = read_config();
@@ -129,6 +150,10 @@ int main ( int argc, char*argv[] )
         	mainWindow->unregisterSettingsAction(&pulseAction);
 
 	pulseThread->cleanup();
+	if (!pulseThread->wait(2000)) {
+		pulseThread->terminate();
+		pulseThread->wait(1000);
+	}
 
 	delete(pulseThread);
 	return ret;

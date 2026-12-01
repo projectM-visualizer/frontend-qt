@@ -52,6 +52,15 @@ void QPipeWireThread::writeSettings()
     settings.setValue("pipeWireNodeId", s_currentNodeId);
 }
 
+void QPipeWireThread::on_quit_event(void *data, uint64_t count)
+{
+    Q_UNUSED(count);
+    auto *loop = static_cast<struct pw_main_loop *>(data);
+    if (loop) {
+        pw_main_loop_quit(loop);
+    }
+}
+
 void QPipeWireThread::on_state_changed(void *data, enum pw_stream_state old_state,
                                         enum pw_stream_state state, const char *error)
 {
@@ -325,14 +334,79 @@ void QPipeWireThread::readSettings()
 
 void QPipeWireThread::cleanup()
 {
-    // Signal the PipeWire main loop to stop (thread-safe)
-    if (s_data.loop) {
+    s_data.mainWindow = nullptr;
+
+    // Signal the eventfd to immediately wake up epoll_wait and quit the main loop
+    if (s_data.loop && s_data.quit_event) {
+        pw_loop_signal_event(pw_main_loop_get_loop(s_data.loop), s_data.quit_event);
+    } else if (s_data.loop) {
         pw_main_loop_quit(s_data.loop);
     }
 
-    // Wait for the thread to finish before destroying resources
+    // Wait cleanly for the PipeWire thread to complete resource destruction on its own thread
     wait();
+}
 
+void QPipeWireThread::run()
+{
+    pw_init(&argc, &argv);
+
+    s_data.loop = pw_main_loop_new(nullptr);
+    s_data.mainWindow = m_qprojectM_MainWindow;
+    s_data.audioMutex = s_audioMutex;
+
+    if (!s_data.loop) {
+        qCritical() << "Failed to create PipeWire main loop";
+        emit threadCleanedUp();
+        return;
+    }
+
+    // Create an eventfd source on the loop so cleanup() can wake up epoll_wait from any thread
+    s_data.quit_event = pw_loop_add_event(pw_main_loop_get_loop(s_data.loop), on_quit_event, s_data.loop);
+
+    // Create context and core for device enumeration (context stored for cleanup)
+    s_context = pw_context_new(pw_main_loop_get_loop(s_data.loop), nullptr, 0);
+    struct pw_context *context = s_context;
+    if (!context) {
+        qCritical() << "Failed to create PipeWire context";
+        if (s_data.quit_event) {
+            pw_loop_destroy_source(pw_main_loop_get_loop(s_data.loop), s_data.quit_event);
+            s_data.quit_event = nullptr;
+        }
+        pw_main_loop_destroy(s_data.loop);
+        emit threadCleanedUp();
+        return;
+    }
+
+    s_data.core = pw_context_connect(context, nullptr, 0);
+    if (!s_data.core) {
+        qCritical() << "Failed to connect to PipeWire daemon";
+        pw_context_destroy(context);
+        if (s_data.quit_event) {
+            pw_loop_destroy_source(pw_main_loop_get_loop(s_data.loop), s_data.quit_event);
+            s_data.quit_event = nullptr;
+        }
+        pw_main_loop_destroy(s_data.loop);
+        emit threadCleanedUp();
+        return;
+    }
+
+    // Enumerate available devices
+    enumerateDevices();
+
+    // Give some time for device enumeration to complete
+    // Process events for a bit to populate the device list
+    for (int i = 0; i < 10; ++i) {
+        pw_loop_iterate(pw_main_loop_get_loop(s_data.loop), 10);
+    }
+
+    // Read settings and connect to appropriate device
+    readSettings();
+
+    // Run the main loop
+    pw_main_loop_run(s_data.loop);
+
+    // Clean up all PipeWire resources on the thread that created and ran them (required by PipeWire)
     if (s_data.stream) {
         pw_stream_destroy(s_data.stream);
         s_data.stream = nullptr;
@@ -353,61 +427,17 @@ void QPipeWireThread::cleanup()
         s_context = nullptr;
     }
 
+    if (s_data.quit_event) {
+        pw_loop_destroy_source(pw_main_loop_get_loop(s_data.loop), s_data.quit_event);
+        s_data.quit_event = nullptr;
+    }
+
     if (s_data.loop) {
         pw_main_loop_destroy(s_data.loop);
         s_data.loop = nullptr;
     }
 
     pw_deinit();
-}
-
-void QPipeWireThread::run()
-{
-    pw_init(&argc, &argv);
-
-    s_data.loop = pw_main_loop_new(nullptr);
-    s_data.mainWindow = m_qprojectM_MainWindow;
-    s_data.audioMutex = s_audioMutex;
-
-    if (!s_data.loop) {
-        qCritical() << "Failed to create PipeWire main loop";
-        emit threadCleanedUp();
-        return;
-    }
-
-    // Create context and core for device enumeration (context stored for cleanup)
-    s_context = pw_context_new(pw_main_loop_get_loop(s_data.loop), nullptr, 0);
-    struct pw_context *context = s_context;
-    if (!context) {
-        qCritical() << "Failed to create PipeWire context";
-        pw_main_loop_destroy(s_data.loop);
-        emit threadCleanedUp();
-        return;
-    }
-
-    s_data.core = pw_context_connect(context, nullptr, 0);
-    if (!s_data.core) {
-        qCritical() << "Failed to connect to PipeWire daemon";
-        pw_context_destroy(context);
-        pw_main_loop_destroy(s_data.loop);
-        emit threadCleanedUp();
-        return;
-    }
-
-    // Enumerate available devices
-    enumerateDevices();
-
-    // Give some time for device enumeration to complete
-    // Process events for a bit to populate the device list
-    for (int i = 0; i < 10; ++i) {
-        pw_loop_iterate(pw_main_loop_get_loop(s_data.loop), 10);
-    }
-
-    // Read settings and connect to appropriate device
-    readSettings();
-
-    // Run the main loop
-    pw_main_loop_run(s_data.loop);
 
     emit threadCleanedUp();
 }
