@@ -97,8 +97,15 @@ void clearItems();
 
 public slots:
 	void updateItemHighlights();
+
+signals:
+	void presetSwitched(bool is_hard_cut, unsigned int index);
+	void presetSwitchFailed(const QString & filename, const QString & message);
 	
 	 private:
+	static void onPresetSwitched(bool is_hard_cut, unsigned int index, void* user_data);
+	static void onPresetSwitchFailed(const char* filename, const char* message, void* user_data);
+
 	void readPlaylistItem(QXmlStreamReader & reader);
 	static QString PRESET_MIME_TYPE;
 	projectm* m_projectM;

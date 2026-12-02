@@ -253,7 +253,10 @@ void QProjectM_MainWindow::updatePlaylistSelection ( bool hardCut )
 		index = projectm_playlist_get_position(playlistModel->playlistHandle());
 		char* filename = projectm_playlist_item(playlistModel->playlistHandle(), index);
 		if (filename) {
-			presetName = QFileInfo(QString(filename)).fileName();
+			presetName = QFileInfo(QString::fromUtf8(filename)).fileName();
+			if (presetName.endsWith(".milk", Qt::CaseInsensitive)) {
+				presetName.chop(5);
+			}
 			projectm_playlist_free_string(filename);
 		}
 	}
@@ -343,10 +346,21 @@ void QProjectM_MainWindow::postProjectM_Initialize()
 	connect ( m_QProjectMWidget->qprojectM(), SIGNAL ( presetSwitchFailedSignal ( const QString &, const QString & ) ),
 		  this, SLOT ( handleFailedPresetSwitch( const QString &, const QString &) ) );
 
+	connect ( playlistModel, &QPlaylistModel::presetSwitched,
+		  this, [this](bool is_hard_cut, unsigned int) {
+			  updatePlaylistSelection(is_hard_cut);
+		  });
+	connect ( playlistModel, &QPlaylistModel::presetSwitchFailed,
+		  this, [this](const QString & filename, const QString & message) {
+			  handleFailedPresetSwitch(filename, message);
+		  });
+
 	// projectM 4.x: Rating signal removed
 
 	connect ( m_QProjectMWidget->qprojectM(), SIGNAL ( presetSwitchedSignal ( bool ) ),
 		  playlistModel, SLOT ( updateItemHighlights() ) );
+	connect ( playlistModel, &QPlaylistModel::presetSwitched,
+		  playlistModel, &QPlaylistModel::updateItemHighlights );
 
 	disconnect (m_QProjectMWidget);
 	connect ( m_QProjectMWidget, SIGNAL ( presetLockChanged ( bool ) ),
