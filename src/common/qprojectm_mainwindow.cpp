@@ -442,34 +442,15 @@ void QProjectM_MainWindow::dragAndDropPlaylistItems(const QModelIndexList & indi
 }
 
 void QProjectM_MainWindow::setMenuAndStatusBarsVisible(bool visible) {
-
-        if (visible) {
-                if (_menuVisible) {
-                        menuBar()->show();
-			statusBar()->show();
-		}
-                else {
-                        menuBar()->hide();
-			statusBar()->hide();
-		}
-                _menuAndStatusBarsVisible = true;
-        } else {
-                if (_menuVisible) {
-                        menuBar()->hide();
-			statusBar()->hide();
-		}
-                else {
-                        menuBar()->hide();
-			statusBar()->hide();
-		}
-                _menuAndStatusBarsVisible = false;
-        }
+	setMenuVisible(visible);
+	setStatusBarVisible(visible);
+	_menuAndStatusBarsVisible = visible;
 }
 
 void QProjectM_MainWindow::readPlaylistSettings() {
 	const QSettings settings ( "projectM", "qprojectM" );
 
-	/// @bug Hack for default values here. Should be auto placed or something elative to main window.
+	/// @bug Hack for default values here. Should be auto placed or something relative to main window.
 
 	const QPoint playlistPos = settings.value("playlistPos",
 		 QPoint(200,200)).toPoint();
@@ -478,46 +459,56 @@ void QProjectM_MainWindow::readPlaylistSettings() {
 
 	const QSize playlistWindowSize = settings.value("playlistWindowSize", QSize(300,800)).toSize();
 
-	//ui->presetPlayListDockWidget
-	//ui->presetPlayListDockWidget->set
-
 	if (!playlistDocked) {
-		ui->presetPlayListDockWidget->hide();
-		ui->presetPlayListDockWidget->setFloating(!playlistDocked);
-		//ui->presetPlayListDockWidget->setFloating(!playlistDocked);
+		ui->presetPlayListDockWidget->setFloating(true);
 		ui->presetPlayListDockWidget->move(playlistPos);
 		ui->presetPlayListDockWidget->resize(playlistWindowSize);
-	} else {
-
-		if (!ui->menuBar->isVisible())
-			ui->presetPlayListDockWidget->hide();
-		else
-			ui->presetPlayListDockWidget->show();
 	}
+
+	bool showPlaylist = settings.value("showPlaylistDock", false).toBool();
+	setPlaylistDockVisible(showPlaylist);
 }
 
 void QProjectM_MainWindow::setMenuVisible(bool visible) {
 	// Save current geometry before toggling
 	QRect currentGeometry = geometry();
 
-	// Toggle menu/status bars only
-	// Playlist visibility is controlled independently via 'h' key
 	if (visible) {
-		if (_menuAndStatusBarsVisible) {
-			menuBar()->show();
-			statusBar()->show();
-		}
-		_menuVisible = true;
+		menuBar()->show();
 	} else {
 		menuBar()->hide();
-		statusBar()->hide();
-		_menuVisible = false;
+	}
+	_menuVisible = visible;
+	if (ui->actionToggleMenuBar && ui->actionToggleMenuBar->isChecked() != visible) {
+		ui->actionToggleMenuBar->setChecked(visible);
 	}
 
 	// Restore geometry after a brief delay to let Qt finish layout
 	QTimer::singleShot(10, this, [this, currentGeometry]() {
 		setGeometry(currentGeometry);
 	});
+}
+
+void QProjectM_MainWindow::setMenuBarVisible(bool visible) {
+	setMenuVisible(visible);
+}
+
+void QProjectM_MainWindow::setStatusBarVisible(bool visible) {
+	if (visible) {
+		statusBar()->show();
+	} else {
+		statusBar()->hide();
+	}
+	if (ui->actionToggleStatusBar && ui->actionToggleStatusBar->isChecked() != visible) {
+		ui->actionToggleStatusBar->setChecked(visible);
+	}
+}
+
+void QProjectM_MainWindow::setPlaylistDockVisible(bool visible) {
+	ui->presetPlayListDockWidget->setVisible(visible);
+	if (ui->actionTogglePlaylistDock && ui->actionTogglePlaylistDock->isChecked() != visible) {
+		ui->actionTogglePlaylistDock->setChecked(visible);
+	}
 }
 
 void QProjectM_MainWindow::changePresetAttribute ( const QModelIndex & index )
@@ -728,9 +719,17 @@ void QProjectM_MainWindow::keyReleaseEvent ( QKeyEvent * e )
 void QProjectM_MainWindow::refreshHeaders(QResizeEvent * event) {
 	Q_UNUSED(event);
 
-	// projectM 4.x: Only one column (preset name), no ratings
-    hHeader->setSectionResizeMode ( 0, QHeaderView::Fixed);
-	hHeader->resizeSection(0, ui->tableView->size().width()-20);
+	if (!hHeader && ui && ui->tableView) {
+		hHeader = ui->tableView->horizontalHeader();
+	}
+
+	if (!hHeader || hHeader->count() <= 0 || !ui || !ui->tableView) {
+		return;
+	}
+
+	hHeader->setSectionResizeMode ( 0, QHeaderView::Fixed);
+	int width = std::max(50, ui->tableView->size().width() - 20);
+	hHeader->resizeSection(0, width);
 }
 
 
@@ -1141,6 +1140,11 @@ void QProjectM_MainWindow::createActions()
 	connect (ui->actionEdit_this_preset, SIGNAL(triggered()), this, SLOT(openPresetEditorDialogForSelectedPreset()));
 	connect (ui->actionHard_cut_to_this_preset, SIGNAL(triggered()), this, SLOT(presetHardCut()));
 	connect (ui->actionSoft_cut_to_this_preset, SIGNAL(triggered()), this, SLOT(presetSoftCut()));
+
+	connect (ui->actionToggleMenuBar, SIGNAL(triggered(bool)), this, SLOT(setMenuBarVisible(bool)));
+	connect (ui->actionToggleStatusBar, SIGNAL(triggered(bool)), this, SLOT(setStatusBarVisible(bool)));
+	connect (ui->actionTogglePlaylistDock, SIGNAL(triggered(bool)), this, SLOT(setPlaylistDockVisible(bool)));
+	connect (ui->presetPlayListDockWidget, SIGNAL(visibilityChanged(bool)), ui->actionTogglePlaylistDock, SLOT(setChecked(bool)));
 }
 
 
@@ -1207,10 +1211,6 @@ void QProjectM_MainWindow::createMenus()
 
 	playlistContextMenu->addAction(ui->actionHard_cut_to_this_preset);
 	playlistContextMenu->addAction(ui->actionSoft_cut_to_this_preset);
-
-	ui->menuBar->hide();
-
-
 }
 
 
@@ -1240,6 +1240,14 @@ void QProjectM_MainWindow::readSettings()
 
 	//resize ( size().width(), size().height() );
 	move ( pos );
+
+	bool showMenuBar = settings.value("showMenuBar", true).toBool();
+	bool showStatusBar = settings.value("showStatusBar", true).toBool();
+	bool showPlaylist = settings.value("showPlaylistDock", false).toBool();
+
+	setMenuBarVisible(showMenuBar);
+	setStatusBarVisible(showStatusBar);
+	setPlaylistDockVisible(showPlaylist);
 }
 
 void QProjectM_MainWindow::writeSettings()
@@ -1262,6 +1270,10 @@ void QProjectM_MainWindow::writeSettings()
 	settings.setValue("playlistDockLocation", dockWidgetArea);
 
 	settings.setValue("showPresetOverlay", m_QProjectMWidget->overlayEnabled());
+
+	settings.setValue("showMenuBar", menuBar()->isVisible());
+	settings.setValue("showStatusBar", statusBar()->isVisible());
+	settings.setValue("showPlaylistDock", ui->presetPlayListDockWidget->isVisible());
 }
 
 void QProjectM_MainWindow::loadFile ( const QString &fileName, int rating, int breed, const Nullable<int> & row)
