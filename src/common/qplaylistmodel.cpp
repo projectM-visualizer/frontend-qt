@@ -41,14 +41,41 @@ QPlaylistModel::QPlaylistModel(projectm* _projectM, QObject * parent)
     m_playlist = projectm_playlist_create(m_projectM);
     if (!m_playlist) {
         qWarning() << "Failed to create playlist manager";
+    } else {
+        projectm_playlist_set_preset_switched_event_callback(m_playlist, &QPlaylistModel::onPresetSwitched, this);
+        projectm_playlist_set_preset_switch_failed_event_callback(m_playlist, &QPlaylistModel::onPresetSwitchFailed, this);
     }
 }
 
 QPlaylistModel::~QPlaylistModel()
 {
     if (m_playlist) {
+        projectm_playlist_set_preset_switched_event_callback(m_playlist, nullptr, nullptr);
+        projectm_playlist_set_preset_switch_failed_event_callback(m_playlist, nullptr, nullptr);
         projectm_playlist_destroy(m_playlist);
     }
+}
+
+void QPlaylistModel::onPresetSwitched(bool is_hard_cut, unsigned int index, void* user_data)
+{
+    auto* model = reinterpret_cast<QPlaylistModel*>(user_data);
+    if (!model)
+        return;
+    QMetaObject::invokeMethod(model, [model, is_hard_cut, index]() {
+        emit model->presetSwitched(is_hard_cut, index);
+    }, Qt::QueuedConnection);
+}
+
+void QPlaylistModel::onPresetSwitchFailed(const char* filename, const char* message, void* user_data)
+{
+    auto* model = reinterpret_cast<QPlaylistModel*>(user_data);
+    if (!model)
+        return;
+    QString fileStr = QString::fromUtf8(filename ? filename : "");
+    QString msgStr = QString::fromUtf8(message ? message : "");
+    QMetaObject::invokeMethod(model, [model, fileStr, msgStr]() {
+        emit model->presetSwitchFailed(fileStr, msgStr);
+    }, Qt::QueuedConnection);
 }
 
 int QPlaylistModel::rowCount(const QModelIndex & parent) const
