@@ -20,7 +20,10 @@
  */
 
 #include "QPipeWireThread.hpp"
+#include "QAudioBackend.hpp"
 #include <QSettings>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <cstring>
 #include <algorithm>
 
@@ -28,9 +31,18 @@ QMutex *QPipeWireThread::s_audioMutex = nullptr;
 QPipeWireThread::AudioData QPipeWireThread::s_data = {};
 struct pw_context *QPipeWireThread::s_context = nullptr;
 QHash<uint32_t, QString> QPipeWireThread::s_sourceList;
+QHash<uint32_t, QString> QPipeWireThread::s_nodeNames;
 QHash<uint32_t, bool> QPipeWireThread::s_isSinkMap;
 QString QPipeWireThread::s_currentDeviceName;
+QString QPipeWireThread::s_defaultSinkName;
 uint32_t QPipeWireThread::s_currentNodeId = PW_ID_ANY;
+std::atomic<bool> QPipeWireThread::s_audioActive{true};
+QPipeWireThread *QPipeWireThread::s_self = nullptr;
+
+void QPipeWireThread::setAudioActive(bool active)
+{
+    s_audioActive.store(active, std::memory_order_release);
+}
 
 QPipeWireThread::QPipeWireThread(int _argc, char **_argv, QProjectM_MainWindow *mainWindow)
     : QThread(nullptr), argc(_argc), argv(_argv), m_qprojectM_MainWindow(mainWindow)
@@ -86,6 +98,14 @@ void QPipeWireThread::on_process(void *userdata)
         return;
     }
 
+    // Drop audio when this backend isn't the active one (e.g., user switched
+    // to another backend in the unified app). The stream stays connected
+    // because PipeWire can't be re-initialized within the same process.
+    if (!s_audioActive.load(std::memory_order_acquire)) {
+        pw_stream_queue_buffer(data->stream, b);
+        return;
+    }
+
     float *samples = static_cast<float *>(buf->datas[0].data);
     uint32_t n_samples = buf->datas[0].chunk->size / sizeof(float);
 
@@ -109,6 +129,23 @@ void QPipeWireThread::on_registry_global(void *data, uint32_t id,
     }
 
     // Filter for Node interface only
+    if (strcmp(type, PW_TYPE_INTERFACE_Metadata) == 0) {
+        const char *md_name = spa_dict_lookup(props, PW_KEY_METADATA_NAME);
+        if (md_name && strcmp(md_name, "default") == 0 && !s_data.metadata) {
+            s_data.metadata = static_cast<struct pw_proxy *>(
+                pw_registry_bind(s_data.registry, id, type, PW_VERSION_METADATA, 0));
+            static const struct pw_metadata_events metadata_events = {
+                .version = PW_VERSION_METADATA_EVENTS,
+                .property = on_metadata_property,
+            };
+            spa_zero(s_data.metadata_listener);
+            pw_metadata_add_listener((struct pw_metadata *)s_data.metadata,
+                                     &s_data.metadata_listener,
+                                     &metadata_events, nullptr);
+        }
+        return;
+    }
+
     if (strcmp(type, PW_TYPE_INTERFACE_Node) != 0) {
         return;
     }
@@ -134,12 +171,12 @@ void QPipeWireThread::on_registry_global(void *data, uint32_t id,
     QString display_name = desc ? desc : (nick ? nick : (name ? name : "Unknown"));
 
     // Sinks are output devices - we can monitor/capture their audio
-    // Mark them as [Monitor] to indicate they capture system audio output
     if (is_sink) {
-        display_name = "[Monitor] " + display_name;
+        display_name = QStringLiteral("Monitor of ") + display_name;
     }
 
     s_sourceList.insert(id, display_name);
+    s_nodeNames.insert(id, name ? QString::fromUtf8(name) : QString());
     s_isSinkMap.insert(id, is_sink);
 }
 
@@ -147,12 +184,59 @@ void QPipeWireThread::on_registry_global_remove(void *data, uint32_t id)
 {
     Q_UNUSED(data);
     s_sourceList.remove(id);
+    s_nodeNames.remove(id);
     s_isSinkMap.remove(id);
 
     if (s_currentNodeId == id) {
         s_currentNodeId = PW_ID_ANY;
         s_currentDeviceName.clear();
     }
+}
+
+uint32_t QPipeWireThread::nodeIdForName(const QString &name)
+{
+    if (name.isEmpty())
+        return PW_ID_ANY;
+    for (auto it = s_nodeNames.constBegin(); it != s_nodeNames.constEnd(); ++it) {
+        if (it.value() == name)
+            return it.key();
+    }
+    return PW_ID_ANY;
+}
+
+void QPipeWireThread::connectToDefaultSinkIfAuto()
+{
+    if (!QAudioBackend::autoDetectEnabled())
+        return;
+    const uint32_t id = nodeIdForName(s_defaultSinkName);
+    if (id == PW_ID_ANY)
+        return;
+    if (id == s_currentNodeId)
+        return;
+    if (!s_self)
+        return;
+    qDebug() << "Following default PipeWire sink" << s_defaultSinkName << "node" << id;
+    s_self->reconnect(id);
+}
+
+int QPipeWireThread::on_metadata_property(void *data, uint32_t subject,
+                                          const char *key, const char *type, const char *value)
+{
+    Q_UNUSED(data);
+    Q_UNUSED(subject);
+    Q_UNUSED(type);
+    if (!key || strcmp(key, "default.audio.sink") != 0 || !value)
+        return 0;
+
+    const QJsonDocument doc = QJsonDocument::fromJson(QByteArray(value));
+    const QString name = doc.object().value(QStringLiteral("name")).toString();
+    if (name.isEmpty() || name == s_defaultSinkName)
+        return 0;
+
+    qDebug() << "Default PipeWire sink:" << name;
+    s_defaultSinkName = name;
+    connectToDefaultSinkIfAuto();
+    return 0;
 }
 
 void QPipeWireThread::enumerateDevices()
@@ -298,16 +382,22 @@ void QPipeWireThread::readSettings()
 {
     QSettings settings("projectM", "qprojectM-pipewire");
 
-    bool tryFirstMonitor = settings.value("tryFirstAvailableMonitor", true).toBool();
+    const bool autoDetect = QAudioBackend::autoDetectEnabled();
     uint32_t preferredNodeId = settings.value("pipeWireNodeId", 0).toUInt();
 
-    // Give time for device enumeration to complete
+    // Give time for device enumeration (and default metadata) to complete
     QThread::msleep(100);
 
-    if (tryFirstMonitor) {
-        // Find first monitor source (system audio)
+    if (autoDetect) {
+        const uint32_t defaultId = nodeIdForName(s_defaultSinkName);
+        if (defaultId != PW_ID_ANY) {
+            reconnect(defaultId);
+            return;
+        }
+        // Fallback: first output monitor
         for (auto it = s_sourceList.begin(); it != s_sourceList.end(); ++it) {
-            if (it.value().contains("[Monitor]")) {
+            if (s_isSinkMap.value(it.key(), false)
+                || it.value().startsWith(QStringLiteral("Monitor of "))) {
                 reconnect(it.key());
                 return;
             }
@@ -338,6 +428,11 @@ void QPipeWireThread::cleanup()
         s_data.stream = nullptr;
     }
 
+    if (s_data.metadata) {
+        pw_proxy_destroy(s_data.metadata);
+        s_data.metadata = nullptr;
+    }
+
     if (s_data.registry) {
         pw_proxy_destroy(reinterpret_cast<struct pw_proxy*>(s_data.registry));
         s_data.registry = nullptr;
@@ -358,13 +453,29 @@ void QPipeWireThread::cleanup()
         s_data.loop = nullptr;
     }
 
-    pw_deinit();
+    // Do not call pw_deinit() here — PipeWire does not support
+    // re-initialization after deinit within the same process.
 }
+
+static bool s_pwInitialized = false;
 
 void QPipeWireThread::run()
 {
-    pw_init(&argc, &argv);
+    if (!s_pwInitialized) {
+        pw_init(&argc, &argv);
+        s_pwInitialized = true;
+    }
 
+    // Reset all static state for clean re-initialization
+    memset(&s_data, 0, sizeof(s_data));
+    s_sourceList.clear();
+    s_nodeNames.clear();
+    s_isSinkMap.clear();
+    s_currentNodeId = PW_ID_ANY;
+    s_currentDeviceName.clear();
+    s_defaultSinkName.clear();
+
+    s_self = this;
     s_data.loop = pw_main_loop_new(nullptr);
     s_data.mainWindow = m_qprojectM_MainWindow;
     s_data.audioMutex = s_audioMutex;
@@ -409,5 +520,6 @@ void QPipeWireThread::run()
     // Run the main loop
     pw_main_loop_run(s_data.loop);
 
+    s_self = nullptr;
     emit threadCleanedUp();
 }

@@ -40,6 +40,7 @@
 #include <queue>
 #include <cstring>
 #include <algorithm>
+#include <cmath>
 
 class QProjectMWidget : public QOpenGLWidget
 {
@@ -126,9 +127,18 @@ class QProjectMWidget : public QOpenGLWidget
 		// are imperceptible in FFT/beat detection output.
 		void queueAudio(const float* samples, size_t count) {
 			QMutexLocker locker(&m_audioBufferMutex);
-			for (size_t i = 0; i < count && i < AUDIO_BUFFER_SIZE; ++i) {
+			double sumSq = 0.0;
+			for (size_t i = 0; i < count; ++i) {
 				m_audioBuffer[m_audioWritePos] = samples[i];
 				m_audioWritePos = (m_audioWritePos + 1) % AUDIO_BUFFER_SIZE;
+				sumSq += double(samples[i]) * double(samples[i]);
+			}
+			if (qEnvironmentVariableIsSet("PROJECTM_AUDIO_DEBUG") && count > 0) {
+				static unsigned logCount = 0;
+				if ((++logCount % 50) == 0) {
+					qDebug() << "PCM RMS" << std::sqrt(sumSq / double(count))
+					         << "samples" << count;
+				}
 			}
 		}
 

@@ -28,6 +28,7 @@
 #include <QFileInfo>
 #include <QDir>
 #include <QMessageBox>
+#include <QStandardPaths>
 
 #include "qplaylistmodel.hpp"
 #include <QMimeData>
@@ -217,25 +218,86 @@ void QPlaylistModel::clear()
     m_playlistDesc.clear();
 }
 
+QStringList QPlaylistModel::standardPresetDirectories()
+{
+    QStringList dirs;
+    auto add = [&](const QString &path) {
+        if (!path.isEmpty() && !dirs.contains(path))
+            dirs << path;
+    };
+
+    const QStringList dataRoots = QStandardPaths::standardLocations(QStandardPaths::GenericDataLocation);
+    for (const QString &root : dataRoots)
+        add(root + QStringLiteral("/projectM/presets"));
+
+#ifdef PROJECTM_PREFIX
+    add(QStringLiteral(PROJECTM_PREFIX) + QStringLiteral("/share/projectM/presets"));
+#endif
+    add(QStringLiteral("/usr/share/projectM/presets"));
+    add(QStringLiteral("/usr/local/share/projectM/presets"));
+    return dirs;
+}
+
+static bool directoryLooksLikePresetPack(const QString &dir)
+{
+    const QDir d(dir);
+    if (!d.entryList(QStringList() << QStringLiteral("*.milk")
+                                   << QStringLiteral("*.prjm")
+                                   << QStringLiteral("*.so"),
+                     QDir::Files).isEmpty())
+        return true;
+    // Cream-of-the-crop and similar packs keep presets in subdirectories.
+    return !d.entryList(QDir::Dirs | QDir::NoDotAndDotDot).isEmpty();
+}
+
+QString QPlaylistModel::findDefaultPresetDirectory()
+{
+    QString firstExisting;
+    for (const QString &dir : standardPresetDirectories()) {
+        const QFileInfo info(dir);
+        if (!info.exists() || !info.isDir())
+            continue;
+        if (firstExisting.isEmpty())
+            firstExisting = dir;
+        if (directoryLooksLikePresetPack(dir))
+            return dir;
+    }
+    return firstExisting;
+}
+
+QString QPlaylistModel::lastLoadedPresetPath() const
+{
+    return m_lastLoadedPresetPath;
+}
+
 bool QPlaylistModel::readPlaylist(const QString & file)
 {
-    QString defaultPresetPath = QDir::homePath() + "/.local/share/projectM/presets";
+    m_lastLoadedPresetPath.clear();
 
     // Determine the directory to load presets from
     QString presetDir;
     if (file.isEmpty()) {
-        presetDir = defaultPresetPath;
+        presetDir = findDefaultPresetDirectory();
     } else {
         QFileInfo fileInfo(file);
         if (fileInfo.isDir()) {
             presetDir = file;
         } else if (!fileInfo.exists()) {
-            presetDir = defaultPresetPath;
+            qWarning() << "Configured playlist path does not exist:" << file
+                       << "- searching standard preset locations";
+            presetDir = findDefaultPresetDirectory();
         } else {
             // Regular file (XML playlist) - not supported in projectM 4.x
             qWarning() << "XML playlist files are not supported in projectM 4.x";
             return false;
         }
+    }
+
+    if (presetDir.isEmpty()) {
+        qWarning() << "No projectM presets found. Searched:"
+                   << standardPresetDirectories()
+                   << "- install a preset pack or open a playlist from the File menu.";
+        return false;
     }
 
     QFileInfo dirInfo(presetDir);
@@ -244,7 +306,13 @@ bool QPlaylistModel::readPlaylist(const QString & file)
         return false;
     }
 
-    return loadPresetsFromDirectory(presetDir);
+    if (!loadPresetsFromDirectory(presetDir)) {
+        qWarning() << "No presets found in" << presetDir;
+        return false;
+    }
+
+    m_lastLoadedPresetPath = presetDir;
+    return true;
 }
 
 bool QPlaylistModel::loadPresetsFromDirectory(const QString & path)

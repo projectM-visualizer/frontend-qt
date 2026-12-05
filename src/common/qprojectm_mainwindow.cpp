@@ -322,6 +322,8 @@ void QProjectM_MainWindow::postProjectM_Initialize()
 
 		if (!playlistModel->readPlaylist(url))
 			url = QString();
+		else if (url.isEmpty())
+			url = playlistModel->lastLoadedPresetPath();
 
 		updatePlaylistUrl(url);
 
@@ -332,6 +334,13 @@ void QProjectM_MainWindow::postProjectM_Initialize()
 	}
 
 	readConfig(m_QProjectMWidget->configFile());
+
+	if (playlistModel->rowCount() == 0) {
+		statusBar()->show();
+		statusBar()->showMessage(
+			tr("No presets found. Install a preset pack or open a playlist from the File menu."),
+			0);
+	}
 
 	// Load preset overlay toggle setting
 	m_QProjectMWidget->setOverlayEnabled(
@@ -488,11 +497,8 @@ void QProjectM_MainWindow::readPlaylistSettings() {
 		ui->presetPlayListDockWidget->move(playlistPos);
 		ui->presetPlayListDockWidget->resize(playlistWindowSize);
 	} else {
-
-		if (!ui->menuBar->isVisible())
-			ui->presetPlayListDockWidget->hide();
-		else
-			ui->presetPlayListDockWidget->show();
+		// Playlist visibility is independent of the menu bar (toggled with H).
+		ui->presetPlayListDockWidget->show();
 	}
 }
 
@@ -727,6 +733,11 @@ void QProjectM_MainWindow::keyReleaseEvent ( QKeyEvent * e )
 
 void QProjectM_MainWindow::refreshHeaders(QResizeEvent * event) {
 	Q_UNUSED(event);
+
+	// Headers are created after projectM init; a first-run dock show can
+	// resize the table earlier and must not dereference a null header.
+	if (!hHeader)
+		return;
 
 	// projectM 4.x: Only one column (preset name), no ratings
     hHeader->setSectionResizeMode ( 0, QHeaderView::Fixed);

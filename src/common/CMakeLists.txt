@@ -3,6 +3,13 @@ add_library(projectM-Qt-Common STATIC
         configfile.cpp
         configfile.hpp
         nullable.hpp
+        QAudioBackend.hpp
+        QAudioDeviceChooser.cpp
+        QAudioDeviceChooser.hpp
+        QAudioDeviceModel.cpp
+        QAudioDeviceModel.hpp
+        configutil.cpp
+        configutil.hpp
         qplaylistfiledialog.cpp
         qplaylistfiledialog.hpp
         qplaylistmodel.cpp
@@ -34,6 +41,11 @@ set_target_properties(projectM-Qt-Common PROPERTIES
 target_include_directories(projectM-Qt-Common
         PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}"
+        )
+
+target_compile_definitions(projectM-Qt-Common
+        PUBLIC
+        PROJECTM_PREFIX="${CMAKE_INSTALL_PREFIX}"
         )
 
 target_link_libraries(projectM-Qt-Common
