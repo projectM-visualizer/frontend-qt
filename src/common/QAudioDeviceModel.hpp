@@ -23,6 +23,9 @@
 #define QAUDIO_DEVICE_MODEL_HPP
 
 #include <QAbstractListModel>
+#include <QList>
+
+#include "QAudioBackend.hpp"
 
 class QAudioBackend;
 
@@ -46,6 +49,7 @@ public slots:
 
 private:
     QAudioBackend *m_backend;
+    QList<QAudioBackend::DeviceInfo> m_devices;
 };
 
 #endif // QAUDIO_DEVICE_MODEL_HPP

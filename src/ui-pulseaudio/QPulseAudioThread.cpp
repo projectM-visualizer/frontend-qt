@@ -1,4 +1,5 @@
 #include "QPulseAudioThread.hpp"
+#include "QAudioBackend.hpp"
 #include <QtDebug>
 #include <QString>
 #include <QVector>
@@ -59,8 +60,22 @@
  pa_sample_spec QPulseAudioThread::sample_spec ;
 
 QPulseAudioThread::SourceContainer QPulseAudioThread::s_sourceList;
+QHash<int, QString> QPulseAudioThread::s_sourceDescriptions;
+QHash<int, bool> QPulseAudioThread::s_sourceIsMonitor;
+QString QPulseAudioThread::s_defaultSinkName;
+bool QPulseAudioThread::s_sourcesReady = false;
 QPulseAudioThread::SourceContainer::const_iterator QPulseAudioThread::s_sourcePosition;
 std::atomic<bool> QPulseAudioThread::s_audioActive{true};
+
+QString QPulseAudioThread::sourceDescription(int index)
+{
+	return s_sourceDescriptions.value(index, s_sourceList.value(index));
+}
+
+bool QPulseAudioThread::sourceIsMonitor(int index)
+{
+	return s_sourceIsMonitor.value(index, false);
+}
 
 void QPulseAudioThread::setAudioActive(bool active)
 {
@@ -88,8 +103,10 @@ QPulseAudioThread::SourceContainer::const_iterator QPulseAudioThread::readSettin
 
 	QSettings settings ( "projectM", "qprojectM-pulseaudio" );
 
-	bool tryFirst = settings.value
-			( "tryFirstAvailablePlaybackMonitor", true ).toBool() ;
+	bool tryFirst = QAudioBackend::autoDetectEnabled();
+	// Keep the old key as a fallback if the shared setting has never been written.
+	if (!QSettings("projectM", "qprojectM").contains("audioDeviceChooser/autoDetect"))
+		tryFirst = settings.value("tryFirstAvailablePlaybackMonitor", true).toBool();
 
 	if ( tryFirst )
 	{
@@ -113,12 +130,10 @@ void QPulseAudioThread::writeSettings()
 {
 	QSettings settings("projectM", "qprojectM-pulseaudio");
 
-	if (s_sourcePosition != s_sourceList.end()) {
-		settings.setValue("tryFirstAvailablePlaybackMonitor", false);
+	const bool autoDetect = QAudioBackend::autoDetectEnabled();
+	settings.setValue("tryFirstAvailablePlaybackMonitor", autoDetect);
+	if (s_sourcePosition != s_sourceList.end())
 		settings.setValue("pulseAudioDeviceName", *s_sourcePosition);
-	} else {
-		settings.setValue("tryFirstAvailablePlaybackMonitor", true);
-	}
 }
 
 void QPulseAudioThread::cleanup()
@@ -176,14 +191,23 @@ void QPulseAudioThread::cleanup()
 void QPulseAudioThread::connectHelper (SourceContainer::const_iterator pos)
 {	
 	Q_ASSERT(stream);
-	pa_stream_flags_t flags = ( pa_stream_flags_t ) 0;
-//	qDebug() << "start2 ";
 	assert (pos != s_sourceList.end());
 	qDebug() << "connectHelper: " << *pos;
+
+	// Request ~11ms fragments. The Pulse/PipeWire default can be 2 seconds,
+	// which makes the visualizer look like it is ignoring audio.
+	pa_buffer_attr attr;
+	attr.fragsize = 512 * sample_spec.channels * sizeof(float);
+	attr.maxlength = (uint32_t) -1;
+	attr.tlength = (uint32_t) -1;
+	attr.prebuf = (uint32_t) -1;
+	attr.minreq = (uint32_t) -1;
+	pa_stream_flags_t flags = (pa_stream_flags_t) PA_STREAM_ADJUST_LATENCY;
+
 	int r;
-	if ( ( ( r = pa_stream_connect_record (stream, (*pos).toStdString().c_str(), NULL, flags ) ) ) < 0 )
-	{				
-		fprintf ( stderr, "pa_stream_connect_record() failed: %s\n", pa_strerror ( pa_context_errno ( context ) ) );		
+	if ( ( ( r = pa_stream_connect_record (stream, (*pos).toStdString().c_str(), &attr, flags ) ) ) < 0 )
+	{
+		fprintf ( stderr, "pa_stream_connect_record() failed: %s\n", pa_strerror ( pa_context_errno ( context ) ) );
 	}
 
 
@@ -191,16 +215,21 @@ void QPulseAudioThread::connectHelper (SourceContainer::const_iterator pos)
 
 QPulseAudioThread::SourceContainer::const_iterator QPulseAudioThread::scanForPlaybackMonitor() {
 
-	for ( SourceContainer::const_iterator pos = s_sourceList.begin(); pos != s_sourceList.end(); ++pos )
-	{
-		if ( ( *pos ).contains ( "monitor" ) && (*pos).contains("playback"))
-		{
-			return pos;
+	if (!s_defaultSinkName.isEmpty()) {
+		const QString want = s_defaultSinkName + QStringLiteral(".monitor");
+		for (SourceContainer::const_iterator pos = s_sourceList.begin(); pos != s_sourceList.end(); ++pos) {
+			if (*pos == want)
+				return pos;
 		}
 	}
-	
+
+	// Modern PipeWire monitor names are "<sink>.monitor" and do not contain "playback".
+	for (SourceContainer::const_iterator pos = s_sourceList.begin(); pos != s_sourceList.end(); ++pos) {
+		if (pos->endsWith(QStringLiteral(".monitor")) || s_sourceIsMonitor.value(pos.key(), false))
+			return pos;
+	}
+
 	return s_sourceList.end();
-	
 }
 
 void QPulseAudioThread::connectDevice ( const QModelIndex & index )
@@ -576,6 +605,24 @@ void QPulseAudioThread::sigusr1_signal_callback ( pa_mainloop_api*m, pa_signal_e
 	pa_operation_unref ( pa_stream_update_timing_info ( stream, stream_update_timing_callback, NULL ) );
 }
 
+void QPulseAudioThread::pa_server_info_callback ( pa_context *c, const pa_server_info *i, void *userdata )
+{
+	Q_UNUSED(c);
+	Q_UNUSED(userdata);
+	if (!i || !i->default_sink_name)
+		return;
+
+	const QString name = QString::fromUtf8(i->default_sink_name);
+	if (name == s_defaultSinkName)
+		return;
+
+	qDebug() << "Default PulseAudio sink:" << name;
+	s_defaultSinkName = name;
+
+	if (s_sourcesReady && QAudioBackend::autoDetectEnabled())
+		reconnect(s_sourceList.end());
+}
+
 void QPulseAudioThread::pa_source_info_callback ( pa_context *c, const pa_source_info *i, int eol, void *userdata )
 {
 	Q_UNUSED(c);
@@ -586,15 +633,18 @@ void QPulseAudioThread::pa_source_info_callback ( pa_context *c, const pa_source
 	if ( i )
 	{
 		int index = i->index;
-		QString name = i->name;
-
-		pulseThread->insertSource ( index,name );
+		QString name = QString::fromUtf8(i->name);
+		QString description = i->description ? QString::fromUtf8(i->description) : name;
+		const bool isMonitor = (i->monitor_of_sink != PA_INVALID_INDEX)
+			|| name.endsWith(QStringLiteral(".monitor"));
+		pulseThread->insertSource(index, name, description, isMonitor);
 	}
 
 	else
 	{		
 		assert ( eol );
 
+		s_sourcesReady = true;
 		SourceContainer::const_iterator pos = readSettings();
  		reconnect(pos);
 	}
@@ -641,6 +691,7 @@ void QPulseAudioThread::subscribe_callback ( struct pa_context *c, enum pa_subsc
 		case PA_SUBSCRIPTION_EVENT_SAMPLE_CACHE:
 			break;
 		case PA_SUBSCRIPTION_EVENT_SERVER:
+			pa_operation_unref(pa_context_get_server_info(context, pa_server_info_callback, userdata));
 			break;
 		default:
 			fprintf ( stderr, "OTHER EVENT\n" );
@@ -780,6 +831,7 @@ quit:
 void QPulseAudioThread::initialize_callbacks ( QPulseAudioThread * pulseThread )
 {
 	pa_operation * op;
+	pa_operation_unref(pa_context_get_server_info(context, pa_server_info_callback, pulseThread));
 	pa_operation_unref
 		( pa_context_get_source_info_list ( context, pa_source_info_callback, pulseThread ) );
 
@@ -797,7 +849,7 @@ void QPulseAudioThread::initialize_callbacks ( QPulseAudioThread * pulseThread )
 	pa_context_set_subscribe_callback ( context, subscribe_callback, pulseThread );
 
 	if ( ( op = pa_context_subscribe ( context, ( enum pa_subscription_mask )
-	                                 PA_SUBSCRIPTION_MASK_SOURCE_OUTPUT, NULL, NULL ) ) )
+	                                 (PA_SUBSCRIPTION_MASK_SOURCE | PA_SUBSCRIPTION_MASK_SERVER), NULL, NULL ) ) )
 	{
 		pa_operation_unref ( op );
 	}

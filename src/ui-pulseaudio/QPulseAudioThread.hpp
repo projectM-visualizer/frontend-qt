@@ -57,6 +57,8 @@ class QPulseAudioThread : public QThread
 		inline const SourceContainer & devices() {
 			return s_sourceList;
 		}
+		static QString sourceDescription(int index);
+		static bool sourceIsMonitor(int index);
 		void writeSettings();
 
 		// Pause/resume audio delivery without disconnecting the stream.
@@ -72,8 +74,12 @@ class QPulseAudioThread : public QThread
 		
 		void cork();
 		
-		inline void insertSource(int index, const QString & name) {
+		inline void insertSource(int index, const QString & name,
+					const QString & description = QString(),
+					bool isMonitor = false) {
 			s_sourceList[index] = name;
+			s_sourceDescriptions[index] = description.isEmpty() ? name : description;
+			s_sourceIsMonitor[index] = isMonitor;
 		}
 
 		void cleanup();
@@ -109,6 +115,7 @@ class QPulseAudioThread : public QThread
 		 static void stream_update_timing_callback ( pa_stream *s, int success, void *userdata );
 		 static void sigusr1_signal_callback ( pa_mainloop_api*m, pa_signal_event *e, int sig, void *userdata );
 		static void pa_source_info_callback ( pa_context *c, const pa_source_info *i, int eol, void *userdata );
+		static void pa_server_info_callback ( pa_context *c, const pa_server_info *i, void *userdata );
 		 static void subscribe_callback ( struct pa_context *c, enum pa_subscription_event_type t, uint32_t index, void *userdata );
 		static void time_event_callback ( pa_mainloop_api*m, pa_time_event *e, const struct timeval *tv, void *userdata );
 		
@@ -116,6 +123,10 @@ class QPulseAudioThread : public QThread
 			
 		static QMutex * s_audioMutex;
 		static SourceContainer s_sourceList;
+		static QHash<int, QString> s_sourceDescriptions;
+		static QHash<int, bool> s_sourceIsMonitor;
+		static QString s_defaultSinkName;
+		static bool s_sourcesReady;
 		static SourceContainer::const_iterator s_sourcePosition;
 		static std::atomic<bool> s_audioActive;
 		int argc;

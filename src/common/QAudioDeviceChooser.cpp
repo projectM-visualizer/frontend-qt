@@ -52,22 +52,21 @@ void QAudioDeviceChooser::buildUi()
     QVBoxLayout *mainVBox = new QVBoxLayout();
 
     // Info / instruction label
-    m_infoLabel = new QLabel(tr("Select a source device below."), this);
+    m_infoLabel = new QLabel(tr("Select a playback monitor (what's playing) or a microphone."), this);
     mainVBox->addWidget(m_infoLabel);
 
     // Device list view
     m_devicesListView = new QListView(this);
     m_devicesListView->setAutoFillBackground(true);
-    m_devicesListView->setToolTip(tr("Double click a source device to activate it."));
+    m_devicesListView->setToolTip(tr("Double-click a device to capture it. Monitors are listed first."));
     m_devicesListView->setModel(m_deviceModel);
     mainVBox->addWidget(m_devicesListView);
 
     // Auto-detect checkbox
-    m_autoDetectCheckBox = new QCheckBox(tr("Auto-detect best source"), this);
+    m_autoDetectCheckBox = new QCheckBox(tr("Follow the default output (what's playing)"), this);
     m_autoDetectCheckBox->setToolTip(
-        tr("Automatically select the best available audio source on startup. "
-           "This is the recommended way to get projectM to visualize sound "
-           "without specifying a device explicitly."));
+        tr("Capture the monitor of the default output sink and follow it "
+           "if you switch speakers or headphones."));
     mainVBox->addWidget(m_autoDetectCheckBox);
 
     // If the backend does not support device switching, disable the list
@@ -111,6 +110,7 @@ void QAudioDeviceChooser::onDeviceDoubleClicked(const QModelIndex &index)
 
     QString deviceId = index.data(QAudioDeviceModel::DeviceIdRole).toString();
     if (!deviceId.isEmpty()) {
+        m_autoDetectCheckBox->setCheckState(Qt::Unchecked);
         m_backend->selectDevice(deviceId);
     }
 }

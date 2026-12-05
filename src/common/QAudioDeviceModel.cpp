@@ -23,12 +23,14 @@
 #include "QAudioBackend.hpp"
 
 #include <QColor>
+#include <algorithm>
 
 QAudioDeviceModel::QAudioDeviceModel(QAudioBackend *backend, QObject *parent)
     : QAbstractListModel(parent), m_backend(backend)
 {
     connect(m_backend, SIGNAL(devicesChanged()), this, SLOT(refresh()));
     connect(m_backend, SIGNAL(activeDeviceChanged()), this, SLOT(refresh()));
+    refresh();
 }
 
 QAudioDeviceModel::~QAudioDeviceModel()
@@ -38,34 +40,42 @@ QAudioDeviceModel::~QAudioDeviceModel()
 void QAudioDeviceModel::refresh()
 {
     beginResetModel();
+    m_devices = m_backend->devices();
+    std::sort(m_devices.begin(), m_devices.end(),
+              [](const QAudioBackend::DeviceInfo &a, const QAudioBackend::DeviceInfo &b) {
+                  if (a.isMonitor != b.isMonitor)
+                      return a.isMonitor && !b.isMonitor;
+                  return a.displayName.localeAwareCompare(b.displayName) < 0;
+              });
     endResetModel();
 }
 
 int QAudioDeviceModel::rowCount(const QModelIndex &parent) const
 {
     Q_UNUSED(parent);
-    return m_backend->devices().size();
+    if (parent.isValid())
+        return 0;
+    return m_devices.size();
 }
 
 QVariant QAudioDeviceModel::data(const QModelIndex &index, int role) const
 {
-    QList<QAudioBackend::DeviceInfo> devs = m_backend->devices();
-
-    if (!index.isValid() || index.row() >= devs.size())
+    if (!index.isValid() || index.row() >= m_devices.size())
         return QVariant();
 
-    const QAudioBackend::DeviceInfo &info = devs[index.row()];
+    const QAudioBackend::DeviceInfo &info = m_devices[index.row()];
+    const bool current = (info.id == m_backend->currentDeviceId());
+    const QString label = current ? (info.displayName + QStringLiteral(" (current)"))
+                                  : info.displayName;
 
     switch (role)
     {
         case Qt::DisplayRole:
-            return info.displayName;
+            return label;
 
         case Qt::ToolTipRole:
-            if (info.id == m_backend->currentDeviceId())
-                return info.displayName + " (active)";
-            else
-                return info.displayName;
+            return current ? (info.displayName + QStringLiteral(" (current)"))
+                           : info.displayName;
 
         case Qt::BackgroundRole:
             if (info.id == m_backend->currentDeviceId()) {

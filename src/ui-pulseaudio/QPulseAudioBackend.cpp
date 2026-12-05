@@ -99,7 +99,11 @@ QList<QAudioBackend::DeviceInfo> QPulseAudioBackend::devices() const
     for (it = sources.constBegin(); it != sources.constEnd(); ++it) {
         DeviceInfo info;
         info.id = QString::number(it.key());
-        info.displayName = it.value();
+        info.isMonitor = QPulseAudioThread::sourceIsMonitor(it.key());
+        QString description = QPulseAudioThread::sourceDescription(it.key());
+        if (info.isMonitor && !description.startsWith(QStringLiteral("Monitor of ")))
+            description = QStringLiteral("Monitor of ") + description;
+        info.displayName = description.isEmpty() ? it.value() : description;
         result.append(info);
     }
 

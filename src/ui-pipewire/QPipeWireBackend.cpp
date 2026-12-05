@@ -94,6 +94,8 @@ QList<QAudioBackend::DeviceInfo> QPipeWireBackend::devices() const
         DeviceInfo info;
         info.id = QString::number(it.key());
         info.displayName = it.value();
+        info.isMonitor = QPipeWireThread::sourceList().contains(it.key())
+            && it.value().startsWith(QStringLiteral("Monitor of "));
         result.append(info);
     }
 

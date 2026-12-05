@@ -4,6 +4,7 @@
 #include <QObject>
 #include <QString>
 #include <QList>
+#include <QSettings>
 
 class QProjectM_MainWindow;
 class QMutex;
@@ -16,7 +17,14 @@ public:
     struct DeviceInfo {
         QString id;
         QString displayName;
+        bool isMonitor = false;
     };
+
+    static bool autoDetectEnabled()
+    {
+        QSettings settings(QStringLiteral("projectM"), QStringLiteral("qprojectM"));
+        return settings.value(QStringLiteral("audioDeviceChooser/autoDetect"), true).toBool();
+    }
 
     explicit QAudioBackend(QObject *parent = nullptr) : QObject(parent), m_active(false) {}
     virtual ~QAudioBackend() {}

@@ -32,6 +32,7 @@
 #include <atomic>
 
 #include <pipewire/pipewire.h>
+#include <pipewire/extensions/metadata.h>
 #include <spa/param/audio/format-utils.h>
 
 #include "qprojectm_mainwindow.hpp"
@@ -79,8 +80,10 @@ private:
         QMutex *audioMutex;
         pw_core *core;
         pw_registry *registry;
+        struct pw_proxy *metadata;
         struct spa_hook registry_listener;
         struct spa_hook stream_listener;
+        struct spa_hook metadata_listener;
     };
 
     static void on_process(void *userdata);
@@ -94,6 +97,10 @@ private:
                                    uint32_t version,
                                    const struct spa_dict *props);
     static void on_registry_global_remove(void *data, uint32_t id);
+    static int on_metadata_property(void *data, uint32_t subject,
+                                    const char *key, const char *type, const char *value);
+    static uint32_t nodeIdForName(const QString &name);
+    static void connectToDefaultSinkIfAuto();
 
     void enumerateDevices();
     void reconnect(uint32_t nodeId);
@@ -108,13 +115,16 @@ private:
     static QMutex *s_audioMutex;
     static AudioData s_data;
     static std::atomic<bool> s_audioActive;
+    static QPipeWireThread *s_self;
 
     static struct pw_context *s_context;
 
     // Device storage
     static QHash<uint32_t, QString> s_sourceList;  // node_id -> display_name
+    static QHash<uint32_t, QString> s_nodeNames;   // node_id -> pipewire node.name
     static QHash<uint32_t, bool> s_isSinkMap;      // node_id -> is_sink (true for monitors)
     static QString s_currentDeviceName;
+    static QString s_defaultSinkName;
     static uint32_t s_currentNodeId;
 };
 
