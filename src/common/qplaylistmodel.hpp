@@ -62,6 +62,7 @@ int columnCount ( const QModelIndex & parent= QModelIndex()) const ;
 bool readPlaylist(const QString & file);
 bool writePlaylist ( const QString & file );
 bool loadPresetsFromDirectory(const QString & path);
+QString lastLoadedPresetPath() const;
 Qt::ItemFlags flags(const QModelIndex &index) const;
 
 
@@ -105,6 +106,9 @@ public slots:
 	projectm_playlist* m_playlist;  // projectM 4.x: Separate playlist handle
 	QString m_playlistName;
 	QString m_playlistDesc;
+	QString m_lastLoadedPresetPath;
+	static QStringList standardPresetDirectories();
+	static QString findDefaultPresetDirectory();
 };
 
 #endif

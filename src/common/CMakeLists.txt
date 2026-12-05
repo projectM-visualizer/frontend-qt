@@ -43,6 +43,11 @@ target_include_directories(projectM-Qt-Common
         "${CMAKE_CURRENT_SOURCE_DIR}"
         )
 
+target_compile_definitions(projectM-Qt-Common
+        PUBLIC
+        PROJECTM_PREFIX="${CMAKE_INSTALL_PREFIX}"
+        )
+
 target_link_libraries(projectM-Qt-Common
         PUBLIC
         libprojectM::projectM
